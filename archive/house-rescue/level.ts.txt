@@ -1,0 +1,97 @@
+// The house is drawn with text, one character per 16x16 tile. Edit it to change the map!
+//
+// Characters:  D  DBM     H  human     L  golden lab     o  treat
+// Floors:      .  wood    ,  kitchen   _  bathroom       :  carpet    =  rug    p  dog bed
+// Solid:       W  wall    K  counter   O  stove    R  fridge    t  table    B  bookshelf
+//              P  plant   V  TV        Q  toilet   123  couch   89  bathtub
+//              45 over 67  people bed
+//
+// Keep every row the same length.
+namespace level {
+    export const TILE = 16
+
+    const HOUSE = [
+        "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW",
+        "WKKOKKR,,oWBB..VV..PWBB:45:::W",
+        "W,,,,,,,,,W.........W:::67:::W",
+        "W,,,,,,,L,W......123W::::::::W",
+        "W,,,,,,,,,W.pppp....W:::::::oW",
+        "W,,tt,,,,,W.pppp....W::::::::W",
+        "W,,,,,,,,,W.pppp.H..W::::::L:W",
+        "Wo,,,,,,,,Wo....D...W::::::::W",
+        "W,,,,,,,,,W.........W::::::::W",
+        "WWWWW,,WWWWWWWW..WWWWWWW::WWWW",
+        "W..========================.oW",
+        "W.o========================..W",
+        "WWWW__WWWWWWW..WWWWWWWW::WWWWW",
+        "W89____QWBB.......PWBB:::::45W",
+        "W_______W..........W:::::::67W",
+        "W_______W..........W:::::::::W",
+        "W_______W...tt.....W:::::::::W",
+        "W_L_____W.o......L.W:L:::::::W",
+        "W_____o_W..........W::::::::oW",
+        "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"
+    ]
+
+    const FLOORS = ".,_:=p"
+    const SOLID = "wWKORtBPVQ123456789"
+    // The pictures for FLOORS then SOLID, in the same order.
+    const PICTURES = [
+        art.wood, art.kitchenFloor, art.bathFloor, art.carpet, art.rug, art.dogBed,
+        art.wallTop, art.wall, art.counter, art.stove, art.fridge, art.table, art.bookshelf, art.plant, art.tv, art.toilet,
+        art.couchLeft, art.couchMiddle, art.couchRight,
+        art.bedTopLeft, art.bedTopRight, art.bedBottomLeft, art.bedBottomRight,
+        art.tubLeft, art.tubRight
+    ]
+
+    function at(column: number, row: number): string {
+        return HOUSE[row].charAt(column)
+    }
+
+    function tileKey(column: number, row: number): string {
+        const key = at(column, row)
+        // Only the bottom of a wall gets a skirting board.
+        if (key == "W" && row + 1 < HOUSE.length && at(column, row + 1) == "W") return "w"
+        if ((FLOORS + SOLID).indexOf(key) >= 0) return key
+        // Characters and treats stand on the same floor as the tile beside them.
+        return FLOORS.indexOf(at(column - 1, row)) >= 0 ? at(column - 1, row) : at(column + 1, row)
+    }
+
+    export function load() {
+        const columns = HOUSE[0].length
+        const rows = HOUSE.length
+        // Tilemap format: width and height as 16-bit numbers, then one byte per tile.
+        const data = control.createBuffer(4 + columns * rows)
+        data.setNumber(NumberFormat.UInt16LE, 0, columns)
+        data.setNumber(NumberFormat.UInt16LE, 2, rows)
+        const walls = image.create(columns, rows)
+
+        for (let row = 0; row < rows; row++) {
+            for (let column = 0; column < columns; column++) {
+                const key = tileKey(column, row)
+                data[4 + row * columns + column] = (FLOORS + SOLID).indexOf(key) + 1
+                if (SOLID.indexOf(key) >= 0) walls.setPixel(column, row, 2)
+            }
+        }
+
+        tiles.setCurrentTilemap(tiles.createTilemap(data, walls,
+            [image.create(TILE, TILE)].concat(PICTURES), TileScale.Sixteen))
+    }
+
+    // Calls back with the centre of every tile marked with this character.
+    export function forEach(key: string, place: (x: number, y: number) => void) {
+        for (let row = 0; row < HOUSE.length; row++) {
+            for (let column = 0; column < HOUSE[row].length; column++) {
+                if (HOUSE[row].charAt(column) == key) {
+                    place(column * TILE + TILE / 2, row * TILE + TILE / 2)
+                }
+            }
+        }
+    }
+
+    export function isDogBed(x: number, y: number): boolean {
+        const row = Math.idiv(y, TILE)
+        return row >= 0 && row < HOUSE.length
+            && HOUSE[row].charAt(Math.idiv(x, TILE)) == "p"
+    }
+}

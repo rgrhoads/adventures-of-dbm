@@ -1,0 +1,218 @@
+// The Adventures of DBM (Dog-Boy-Man)
+// Move: arrows    A: bark / talk    B (hold): run
+
+namespace SpriteKind {
+    export const Lab = SpriteKind.create()
+    export const Human = SpriteKind.create()
+    export const Treat = SpriteKind.create()
+}
+
+const WALK_SPEED = 80
+const RUN_SPEED = 130
+const LAB_SPEED = 240            // fast enough to keep up with zoomies
+const BARK_RANGE = 48
+const ZOOMIES_BOOST = 1.5        // how much faster a treat makes DBM
+const ZOOMIES_TIME = 8000        // how long it lasts, in milliseconds
+
+enum LabState { Hiding, Following, Home }
+
+class Lab {
+    sprite: Sprite
+    state = LabState.Hiding
+
+    constructor(x: number, y: number) {
+        this.sprite = sprites.create(art.lab, SpriteKind.Lab)
+        this.sprite.setPosition(x, y)
+        // Labs follow DBM's footsteps, so they never need to bump into walls.
+        this.sprite.setFlag(SpriteFlag.GhostThroughWalls, true)
+    }
+}
+
+// ---- Set up the world ----
+
+const pack: Lab[] = []
+const following: Lab[] = []
+let trail: { x: number, y: number }[] = []   // where DBM has been, newest first
+let nextBark = 0
+let zoomiesUntil = 0
+let zooming = false
+let facingLeft = false
+
+// Centre of the dog bed's top left tile.
+let bedX = 0
+let bedY = 0
+
+const labRight = art.lab
+const labLeft = art.flipped([art.lab])[0]
+
+level.load()
+level.forEach("p", (x, y) => {
+    if (bedX == 0) {
+        bedX = x
+        bedY = y
+    }
+})
+level.forEach("o", (x, y) => sprites.create(art.bone, SpriteKind.Treat).setPosition(x, y))
+level.forEach("L", (x, y) => pack.push(new Lab(x, y)))
+
+const human = sprites.create(art.human, SpriteKind.Human)
+level.forEach("H", (x, y) => human.setPosition(x, y))
+
+const dog = sprites.create(art.dog[0], SpriteKind.Player)
+level.forEach("D", (x, y) => dog.setPosition(x, y))
+dog.z = 10
+scene.cameraFollowSprite(dog)
+
+const dogRight = art.dog
+const dogLeft = art.dogFacingLeft()
+
+info.setScore(0)
+
+// ---- Helpers ----
+
+function distance(a: Sprite, b: Sprite): number {
+    const dx = a.x - b.x
+    const dy = a.y - b.y
+    return Math.sqrt(dx * dx + dy * dy)
+}
+
+// Glide a sprite towards a point.
+function stepTowards(sprite: Sprite, x: number, y: number, step: number) {
+    const dx = x - sprite.x
+    const dy = y - sprite.y
+    const gap = Math.sqrt(dx * dx + dy * dy)
+    if (gap <= step) {
+        sprite.setPosition(x, y)
+        return
+    }
+    sprite.setPosition(sprite.x + dx / gap * step, sprite.y + dy / gap * step)
+}
+
+function face(sprite: Sprite, dx: number, left: Image, right: Image) {
+    if (dx < -0.2) sprite.setImage(left)
+    else if (dx > 0.2) sprite.setImage(right)
+}
+
+function humanSays(text: string) {
+    game.showLongText(text, DialogLayout.Bottom)
+}
+
+// ---- Barking and talking ----
+
+function talk() {
+    if (following.length > 0) {
+        humanSays("You found some! Lead them to the big dog bed.")
+    } else {
+        humanSays((pack.length - info.score()) + " still hiding, DBM. Bark (A) when you're close and they'll follow you.")
+    }
+}
+
+function bark() {
+    if (game.runtime() < nextBark) return
+    nextBark = game.runtime() + 500
+    dog.sayText("WOOF!", 400)
+    music.play(music.createSoundEffect(WaveShape.Sawtooth, 420, 140, 200, 0, 130,
+        SoundExpressionEffect.None, InterpolationCurve.Curve), music.PlaybackMode.InBackground)
+
+    for (const lab of pack) {
+        if (lab.state == LabState.Hiding && distance(lab.sprite, dog) < BARK_RANGE) {
+            lab.state = LabState.Following
+            following.push(lab)
+            lab.sprite.sayText("Arf!", 600)
+        }
+    }
+}
+
+controller.A.onEvent(ControllerButtonEvent.Pressed, () => {
+    if (distance(dog, human) < 24) talk()
+    else bark()
+})
+
+// ---- Bumping into things ----
+
+sprites.onOverlap(SpriteKind.Player, SpriteKind.Treat, (player, treat) => {
+    treat.destroy(effects.hearts, 300)
+    zoomiesUntil = game.runtime() + ZOOMIES_TIME
+    dog.sayText("ZOOMIES!", 1000)
+    music.play(music.melodyPlayable(music.powerUp), music.PlaybackMode.InBackground)
+})
+
+// ---- Every frame ----
+
+function updateSpeed() {
+    const zoomiesNow = game.runtime() < zoomiesUntil
+    if (zoomiesNow != zooming) {
+        zooming = zoomiesNow
+        // Leave a sparkly trail so you can tell when the zoomies wear off.
+        if (zooming) dog.startEffect(effects.trail)
+        else effects.clearParticles(dog)
+    }
+    let speed = controller.B.isPressed() ? RUN_SPEED : WALK_SPEED
+    if (zooming) speed *= ZOOMIES_BOOST
+    controller.moveSprite(dog, speed, speed)
+}
+
+function updateDog() {
+    if (dog.vx != 0) facingLeft = dog.vx < 0
+    const moving = dog.vx != 0 || dog.vy != 0
+    const frame = moving ? Math.idiv(game.runtime(), zooming || controller.B.isPressed() ? 80 : 130) % 2 : 0
+    dog.setImage((facingLeft ? dogLeft : dogRight)[frame])
+
+    const last = trail[0]
+    if (!last || Math.abs(last.x - dog.x) + Math.abs(last.y - dog.y) >= 3) {
+        trail.unshift({ x: dog.x, y: dog.y })
+        if (trail.length > 60) trail.pop()
+    }
+}
+
+function updateLab(lab: Lab, seconds: number) {
+    const oldX = lab.sprite.x
+    if (lab.state == LabState.Following) {
+        const place = (following.indexOf(lab) + 1) * 6
+        const target = trail[Math.min(place, trail.length - 1)]
+        stepTowards(lab.sprite, target.x, target.y, LAB_SPEED * seconds)
+    }
+    face(lab.sprite, lab.sprite.x - oldX, labLeft, labRight)
+}
+
+function bringPackHome() {
+    while (following.length > 0) {
+        const lab = following.pop()
+        const spot = info.score()
+        lab.state = LabState.Home
+        // Line them up on the dog bed: three on the top row, the rest below.
+        lab.sprite.setPosition(bedX + 5 + (spot % 3) * 19, bedY + 4 + Math.idiv(spot, 3) * 20)
+        lab.sprite.startEffect(effects.hearts, 600)
+        info.changeScoreBy(1)
+    }
+    music.play(music.melodyPlayable(music.baDing), music.PlaybackMode.InBackground)
+
+    if (info.score() == pack.length) {
+        // Wait a moment so you can see the full bed first.
+        setTimeout(() => {
+            humanSays("Every last lab is in bed! Who's a good Dog-Boy-Man? YOU are!")
+            game.setGameOverMessage(true, "GOOD BOY, DBM!")
+            game.gameOver(true)
+        }, 1000)
+    }
+}
+
+function touchingDogBed(): boolean {
+    return level.isDogBed(dog.left + 3, dog.y) || level.isDogBed(dog.right - 3, dog.y)
+        || level.isDogBed(dog.x, dog.top + 3) || level.isDogBed(dog.x, dog.bottom - 1)
+}
+
+game.onUpdate(() => {
+    const seconds = game.eventContext().deltaTime
+    updateSpeed()
+    updateDog()
+    for (const lab of pack) updateLab(lab, seconds)
+    if (following.length > 0 && touchingDogBed()) bringPackHome()
+})
+
+// ---- Story ----
+
+game.splash("Adventures of DBM", "Dog-Boy-Man!")
+humanSays("DBM! It's bedtime, and all " + pack.length + " golden labs are hiding around the house!")
+humanSays("Bark (A) near a lab and it will follow you. Lead them all to the dog bed.")
+humanSays("Hold B to run. Treats give you the ZOOMIES!")

@@ -6,6 +6,9 @@
     },
     "files": [
         "main.blocks",
+        "art.ts",
+        "rooms.ts",
+        "powers.ts",
         "main.ts",
         "README.md",
         "assets.json"
@@ -19,6 +22,24 @@
     },
     "supportedTargets": [
         "arcade"
+    ],
+    "palette": [
+        "#000000",
+        "#ffffff",
+        "#e0413a",
+        "#ff93c4",
+        "#dca24a",
+        "#f4d592",
+        "#3f8f4f",
+        "#b97c54",
+        "#4a6fa5",
+        "#87d9f5",
+        "#8a8a2e",
+        "#a4839f",
+        "#5c406c",
+        "#e5cdc4",
+        "#91463d",
+        "#000000"
     ],
     "preferredEditor": "tsprj"
 }
